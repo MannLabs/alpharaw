@@ -109,3 +109,27 @@ def test_events_are_assigned_to_their_frames(write_d_folder):
         [(10, 100), (20, 200), (30, 300), (5, 65535)],
         [(11, 101), (20, 200), (31, 300), (5, 65535)],
     ]
+
+
+def test_ms1_frames_are_empty_when_not_loaded(write_d_folder):
+    folder = write_d_folder([MS1, MS2_DDA_PASEF, MS1, MS2_DDA_PASEF])
+
+    everything = TimsTOFBase(folder)
+    only_ms2 = TimsTOFBase(folder, load_ms1_frames=False)
+
+    all_events = _events_per_frame(everything)
+    assert _events_per_frame(only_ms2) == [[], [], all_events[2], [], all_events[4]]
+    pd.testing.assert_frame_equal(only_ms2.frames, everything.frames)
+    np.testing.assert_array_equal(only_ms2.mz_values, everything.mz_values)
+    np.testing.assert_array_equal(
+        only_ms2.precursor_indices, everything.precursor_indices
+    )
+    ms2_event_counts = np.diff(only_ms2.quad_indptr)[only_ms2.precursor_indices > 0]
+    assert ms2_event_counts.tolist() == [2, 2]
+
+
+def test_only_ms1_frames_cannot_be_skipped(write_d_folder):
+    folder = write_d_folder([MS1, MS1])
+
+    with pytest.raises(ValueError, match="contains only MS1 frames"):
+        TimsTOFBase(folder, load_ms1_frames=False)
