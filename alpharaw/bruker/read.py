@@ -107,12 +107,15 @@ def read_bruker_sql(
                 ],
                 ignore_index=True,
             )
-            frames.Id[0] = 0
-            frames.Time[0] = 0
-            frames.MaxIntensity[0] = 0
-            frames.SummedIntensities[0] = 0
-            frames.NumPeaks[0] = 0
-            frames.MsMsType[0] = 0
+            columns = [
+                "Id",
+                "Time",
+                "MaxIntensity",
+                "SummedIntensities",
+                "NumPeaks",
+                "MsMsType",
+            ]
+            frames.loc[0, columns] = 0
         polarity_col = frames["Polarity"].copy()
         frames = pd.DataFrame(
             {col: pd.to_numeric(frames[col]) for col in frames if col != "Polarity"}

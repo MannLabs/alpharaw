@@ -228,6 +228,7 @@ class TimsTOFBase:
         mobility_estimation_from_frame: int = 1,
         drop_polarity: bool = True,
         convert_polarity_to_int: bool = True,
+        load_ms1_frames: bool = True,
     ):
         """Create a Bruker TimsTOF object that contains all data in-memory.
 
@@ -266,6 +267,11 @@ class TimsTOFBase:
             This allows to keep it in numerical form.
             This is ignored if the polarity is dropped.
             Default is True.
+        load_ms1_frames : bool
+            If False, the detector events of MS1 frames are not loaded and these
+            frames appear empty. The frames table is not changed. MS1 often holds
+            most detector events, so this saves memory if only MS2 is needed.
+            Default is True.
         """
         # Log a warning if there was not a valid DLL filename
         if BRUKER_DLL_FILE_NAME == "":
@@ -282,6 +288,8 @@ class TimsTOFBase:
         # initialize only if not set by subclass
         if not hasattr(self, "_mmap_detector_events"):
             self._mmap_detector_events = False
+        # not passed as an argument, because subclasses override _load_data
+        self._load_ms1_frames = load_ms1_frames
 
         self._load_data(
             bruker_d_folder_name,
@@ -354,12 +362,23 @@ class TimsTOFBase:
             convert_polarity_to_int,
         )
         self._meta_data = dict(zip(global_meta_data.Key, global_meta_data.Value))
+        frames_to_load = self.frames
+        if not self._load_ms1_frames:
+            is_ms1 = self.frames.MsMsType == 0
+            if is_ms1.all():
+                raise ValueError(
+                    f"{bruker_d_folder_name} contains only MS1 frames, "
+                    "so it cannot be loaded with load_ms1_frames=False."
+                )
+            frames_to_load = self.frames.assign(
+                NumPeaks=self.frames.NumPeaks.mask(is_ms1, 0)
+            )
         (
             self._push_indptr,
             self._tof_indices,
             self._intensity_values,
         ) = read_bruker_binary(
-            self.frames,
+            frames_to_load,
             bruker_d_folder_name,
             int(self._meta_data["TimsCompressionType"]),
             int(self._meta_data["MaxNumPeaksPerScan"]),
