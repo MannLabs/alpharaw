@@ -99,6 +99,84 @@ def test_server_dir_must_be_given(monkeypatch):
         zt_server.server_dir()
 
 
+def _write_vendor(path, n_cycles=3):
+    """A tiny conventional DIA run in the layout of the API client's plain writer: stored experiment by experiment,
+    isolation windows as `target -+ bound`, MS1 with the largest float as upper bound and target."""
+    rng = np.random.default_rng(1)
+    # experiment 0 = MS1, then two windows: 360 to 363 (target 360.5558) and 362 to 366 (target 362.7396)
+    experiments = [(1, np.finfo(np.float64).max / 2, 0.0, np.finfo(np.float64).max), (2, 360.5558, 360.0, 363.0), (2, 362.7396, 362.0, 366.0)]
+    rows, mz, intensity = [], [], []
+    start = 0
+    for e, (level, target, low, high) in enumerate(experiments):
+        for c in range(n_cycles):
+            n = int(rng.integers(1, 5))
+            mz.append(np.sort(rng.uniform(100, 1000, n)).astype(np.float32))
+            intensity.append(rng.uniform(10, 500, n).astype(np.float32))
+            stored_low, stored_high = (low, high) if level == 1 else (target - low, target + high)
+            rows.append((c * 0.03 + e * 1e-4, level, target, stored_low, stored_high, start, start + n))
+            start += n
+    with h5py.File(path, "w") as f:
+        g = f.create_group("ms_data")
+        s = g.create_group("spectrum_df")
+        names = ["rt", "ms_level", "precursor_mz", "isolation_lower_mz", "isolation_upper_mz", "peak_start_idx", "peak_stop_idx"]
+        for i, name in enumerate(names):
+            s.create_dataset(name, data=np.array([r[i] for r in rows]))
+        s.create_dataset("scan_lower_mz", data=np.full(len(rows), 100.0))
+        p = g.create_group("peak_df")
+        p.create_dataset("mz", data=np.concatenate(mz))
+        p.create_dataset("Intensity", data=np.concatenate(intensity))
+    return rows, np.concatenate(mz), np.concatenate(intensity)
+
+
+def test_api_dia_reader_restores_windows_order_and_every_peak(tmp_path):
+    from alpharaw.sciex_ztscan.dia import SciexApiData, is_vendor_api_hdf
+
+    path = str(tmp_path / "run.vendor.hdf")
+    rows, mz, intensity = _write_vendor(path)
+    assert is_vendor_api_hdf(path)
+
+    ms = SciexApiData()
+    ms.import_raw(path)
+    spec = ms.spectrum_df
+
+    # acquisition order: MS1, window 1, window 2 in every cycle
+    assert spec["rt"].is_monotonic_increasing
+    assert spec["ms_level"].tolist() == [1, 2, 2] * 3
+    # MS1 follows alpharaw's convention, the windows are the true bounds with their centre
+    ms1 = spec[spec["ms_level"] == 1]
+    assert (ms1[["precursor_mz", "isolation_lower_mz", "isolation_upper_mz"]] == -1).all().all()
+    first_cycle = spec.iloc[1:3]
+    np.testing.assert_allclose(first_cycle["isolation_lower_mz"], [360.0, 362.0], atol=1e-9)
+    np.testing.assert_allclose(first_cycle["isolation_upper_mz"], [363.0, 366.0], atol=1e-9)
+    np.testing.assert_allclose(first_cycle["precursor_mz"], [361.5, 364.0], atol=1e-9)
+    # every spectrum still points at its own peaks
+    by_rt = sorted(rows, key=lambda r: r[0])
+    for (_, _, _, _, _, a, b), (_, row) in zip(by_rt, spec.iterrows()):
+        got = ms.peak_df.iloc[row["peak_start_idx"] : row["peak_stop_idx"]]
+        np.testing.assert_array_equal(got["mz"].to_numpy(), mz[a:b])
+        np.testing.assert_array_equal(got["intensity"].to_numpy(), intensity[a:b])
+    assert len(ms.peak_df) == len(mz)
+
+
+def test_api_dia_reader_keeps_windows_that_are_already_bounds():
+    from alpharaw.sciex_ztscan.dia import repair_isolation_windows
+
+    centre, lower, upper = repair_isolation_windows([364.0, 362.7396], [362.0, 0.7396], [366.0, 728.7396])
+
+    np.testing.assert_allclose(lower, [362.0, 362.0], atol=1e-9)
+    np.testing.assert_allclose(upper, [366.0, 366.0], atol=1e-9)
+    np.testing.assert_allclose(centre, [364.0, 364.0], atol=1e-9)
+
+
+def test_desummed_file_is_not_taken_for_an_api_dia_export(tmp_path):
+    from alpharaw.sciex_ztscan.dia import is_vendor_api_hdf
+
+    path = str(tmp_path / "run.desummed.hdf")
+    _write_desummed(path)
+
+    assert not is_vendor_api_hdf(path)
+
+
 def test_linear_merge_equals_concatenate_and_sort():
     pytest.importorskip("grpc")
     pytest.importorskip("grpc_tools")

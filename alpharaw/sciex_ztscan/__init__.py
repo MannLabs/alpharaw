@@ -6,7 +6,15 @@ Needs the optional dependencies (``pip install "alpharaw[ztscan]"``) and, for co
 with its licence key - neither is part of alpharaw. See ``docs/sciex_ztscan.md``.
 """
 
-from .convert import convert_wiff_to_desummed_hdf
+from .convert import convert_wiff_to_desummed_hdf, convert_wiff_to_vendor_hdf
+from .dia import SciexApiData, is_vendor_api_hdf
 from .reader import ZTScanData, register_readers
 
-__all__ = ["ZTScanData", "convert_wiff_to_desummed_hdf", "register_readers"]
+__all__ = [
+    "SciexApiData",
+    "ZTScanData",
+    "convert_wiff_to_desummed_hdf",
+    "convert_wiff_to_vendor_hdf",
+    "is_vendor_api_hdf",
+    "register_readers",
+]

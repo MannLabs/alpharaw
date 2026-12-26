@@ -55,9 +55,46 @@ def convert_wiff_to_desummed_hdf(
     time_start, time_end : float
         Retention-time range in minutes (0, 0 = the whole run).
     """
+    return _convert(
+        wiff_path, hdf_path, ".desummed.hdf", True, server_dir, stage_dir, num_producers, time_start, time_end
+    )
+
+
+def convert_wiff_to_vendor_hdf(
+    wiff_path: str,
+    hdf_path: str = None,
+    server_dir: str = None,
+    stage_dir: str = None,
+    num_producers: int = None,
+    time_start: float = 0.0,
+    time_end: float = 0.0,
+) -> str:
+    """Convert an acquisition that is NOT ZT Scan (e.g. conventional DIA) to an HDF of its spectra as SCIEX stores them.
+
+    Same API and arguments as :func:`convert_wiff_to_desummed_hdf`, without the de-summing: every profile spectrum
+    with all its samples, intensity in counts per second. Output by default ``<raw stem>.vendor.hdf``. Read it with
+    :class:`alpharaw.sciex_ztscan.dia.SciexApiData`.
+    """
+    return _convert(
+        wiff_path, hdf_path, ".vendor.hdf", False, server_dir, stage_dir, num_producers, time_start, time_end
+    )
+
+
+def _convert(
+    wiff_path: str,
+    hdf_path: str | None,
+    default_suffix: str,
+    desum: bool,
+    server_dir: str | None,
+    stage_dir: str | None,
+    num_producers: int | None,
+    time_start: float,
+    time_end: float,
+) -> str:
+    """Run the SCIEX server on the (staged) raw files and write the de-summed or the vendor spectra."""
     wiff_path = os.path.abspath(wiff_path)
     stem = raw_stem(wiff_path)
-    hdf_path = hdf_path or stem + ".desummed.hdf"
+    hdf_path = hdf_path or stem + default_suffix
     stage_dir = stage_dir or os.environ.get("ALPHARAW_ZTSCAN_STAGE_DIR")
     os.environ["NUM_PRODUCERS"] = str(num_producers or max(4, (os.cpu_count() or 8) // 2))
 
@@ -75,10 +112,12 @@ def convert_wiff_to_desummed_hdf(
             # imported here: importing the client generates the gRPC stubs on first use
             from .client.client import SciexClient
             from .client.desum_writer import convert_to_hdf_desummed
+            from .client.hdf_writer import convert_to_hdf
 
+            write = convert_to_hdf_desummed if desum else convert_to_hdf
             tmp_out = hdf_path + ".writing"
             with SciexClient(host=srv.host, port=srv.port) as client:
-                convert_to_hdf_desummed(client, read_path, tmp_out, time_start=time_start, time_end=time_end)
+                write(client, read_path, tmp_out, time_start=time_start, time_end=time_end)
             os.replace(tmp_out, hdf_path)
     finally:
         if staged:
